@@ -1,9 +1,0 @@
-openai
-anthropic
-google-genai
-openinference-instrumentation-openai
-openinference-instrumentation-anthropic
-openinference-instrumentation-google-genai
-opentelemetry-sdk
-opentelemetry-exporter-otlp-proto-http
-httpx
