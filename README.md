@@ -2,91 +2,382 @@
 
 **Does your LLM observability tool get your bill right?**
 
-Every provider reports token usage its own way. OpenAI counts cached tokens *inside* `prompt_tokens`; Anthropic counts them *outside* `input_tokens`; Gemini reports thinking tokens *apart from* the answer. Cache writes, cache reads, reasoning and long prompts are each priced differently. A tool that mixes these up shows you the wrong cost, and you find out when the invoice arrives.
+llm-cost-check sends real-format responses from OpenAI, Anthropic and Gemini through LLM cost-tracking tools, the same way an app would, and checks the cost each tool reports against what the provider actually bills.
 
-This project sends the same set of real-format provider responses through each tool, the way an app would, and checks the cost the tool shows against what the provider actually bills.
+No API keys, no spend: the providers are simulated by a local server that answers in each provider's exact response format.
+
+```sh
+python -m llm_cost_check.run
+```
+
+```
+case                              LiteLLM   genai-prices   OpenLIT            Phoenix
+anthropic-cache-write-1h          PASS      PASS           FAIL -34.3%        FAIL -34.3%
+gemini-pro-thinking               PASS      PASS           FAIL -65.5%        PASS
+gemini-long-context               PASS      PASS           gap: no input@long PASS
+...
+matches the bill                  14/14     14/14          3/14               13/14
+```
+
+---
+
+## Contents
+
+- [Why this exists](#why-this-exists)
+- [Results](#results)
+- [What goes wrong, and why](#what-goes-wrong-and-why)
+- [Reported upstream](#reported-upstream)
+- [How it works](#how-it-works)
+- [How each provider reports tokens](#how-each-provider-reports-tokens)
+- [How a case is scored](#how-a-case-is-scored)
+- [All 14 cases](#all-14-cases)
+- [Run it](#run-it)
+- [Add a tool](#add-a-tool)
+- [Project layout](#project-layout)
+- [Limits](#limits)
+
+---
+
+## Why this exists
+
+Teams use observability tools to see what their LLM calls cost, set budgets and alert on spend. Those numbers are only as good as the tool's billing logic, and every provider reports usage differently:
+
+| Provider | Cached tokens | Reasoning / thinking tokens | Long prompts |
+| --- | --- | --- | --- |
+| OpenAI | **inside** `prompt_tokens` | **inside** `completion_tokens` | higher rate over 272k |
+| Anthropic | **outside** `input_tokens` (separate read and write counts) | inside `output_tokens` | Haiku 5.5: higher rate over 100k, counting cache tokens |
+| Gemini | **inside** `promptTokenCount` | **outside** `candidatesTokenCount` (`thoughtsTokenCount`) | Pro: higher rate over 200k |
+
+On top of that, cache reads, 5-minute cache writes and 1-hour cache writes each have their own price. A tool that reads one field the wrong way shows a cost that looks plausible and is wrong, and nobody notices until the invoice arrives.
+
+A small example. One Anthropic call writes 9,000 tokens to the 1-hour cache:
+
+```
+Bill:      200 × $2/M  +  9,000 × $2/M × 2.00  +  300 × $10/M  =  $0.0394
+Reported:  200 × $2/M  +  9,000 × $2/M × 1.25  +  300 × $10/M  =  $0.0259   (34% low)
+```
+
+Across a month of cache-heavy traffic, that gap is the difference between a budget alert firing and not.
+
+---
 
 ## Results
 
-Run on 2026-12-10, 14 cases. **Wrong cost** means the tool broke a billing rule. **Missing price** means its price list has no price for that model or token type, so it can't bill the call correctly; that is counted apart and never as a pass.
+Run on 2026-12-10. 14 cases across 3 providers and 5 models.
 
-| Tool | Kind | Version | Matches the bill | Wrong cost | Missing price |
+| Tool | What it is | Version | Matches the bill | Wrong cost | Missing price |
 | --- | --- | --- | --- | --- | --- |
-| [LiteLLM](https://github.com/BerriAI/litellm) | gateway / SDK cost tracking | 1.113.1 | **14 / 14** | 0 | 0 |
-| [genai-prices](https://github.com/pydantic/genai-prices) | price library (Pydantic) | 0.3.0 | **14 / 14** | 0 | 0 |
-| [Arize Phoenix](https://github.com/Arize-ai/phoenix) | tracing + observability | 22.2.0 | **13 / 14** | 1 | 0 |
-| [OpenLIT](https://github.com/openlit/openlit) | OpenTelemetry SDK + observability | 1.45.0 | **3 / 14** | 2 | 9 |
-| Langfuse, traceroot, Helicone, SigNoz | | | not run yet | | |
+| [LiteLLM](https://github.com/BerriAI/litellm) | LLM gateway and SDK; its cost powers proxy spend tracking and budgets | 1.113.1 | **14 / 14** | 0 | 0 |
+| [genai-prices](https://github.com/pydantic/genai-prices) | Price library by Pydantic, used by Pydantic AI and Logfire | 0.3.0 | **14 / 14** | 0 | 0 |
+| [Arize Phoenix](https://github.com/Arize-ai/phoenix) | Open-source tracing and observability, on OpenInference | 22.2.0 | **13 / 14** | 1 | 0 |
+| [OpenLIT](https://github.com/openlit/openlit) | OpenTelemetry-native SDK and observability platform | 1.45.0 | **3 / 14** | 2 | 9 |
+| Langfuse, traceroot, Helicone, SigNoz | | | not run yet (need Docker) | | |
 
-| Case | LiteLLM | genai-prices | Phoenix | OpenLIT |
-| --- | --- | --- | --- | --- |
-| OpenAI: plain, cache hit, reasoning, prompt over 272k | ✅ | ✅ | ✅ | no price for the model |
-| Anthropic: plain, cache hit, 5-minute cache write | ✅ | ✅ | ✅ | ✅ |
-| **Anthropic: 1-hour cache write** (bill $0.0394) | ✅ | ✅ | ❌ $0.0259 (−34.3%) | ❌ $0.0259 (−34.3%) |
-| Anthropic: Haiku 5.5 over 100k only when cache reads count (bill $0.0305) | ✅ | ✅ | ✅ | no long-prompt price; shows $0.0061 |
-| Gemini Flash: plain, thinking tokens, cache hit | ✅ | ✅ | ✅ | no price for the model |
-| **Gemini Pro: thinking tokens** (bill $0.0220) | ✅ | ✅ | ✅ | ❌ $0.0076 (−65.5%) |
-| Gemini Pro: prompt over 200k (bill $1.0180) | ✅ | ✅ | ✅ | no long-prompt price; shows $0.5120 |
+- **Wrong cost:** the tool has the prices it needs and still reports a different cost. A billing-rule bug.
+- **Missing price:** the tool's price list has no price for the model, or for a token type the bill needs (for example a long-prompt price), so it cannot bill the call correctly. Reported apart from wrong costs, and never counted as a pass.
 
-### What goes wrong
+### Every case, every tool
 
-**1-hour cache writes priced at the 5-minute rate (Phoenix, OpenLIT).** Anthropic bills a 1-hour cache write at 2× the input price and a 5-minute one at 1.25×, and reports the split in `usage.cache_creation.ephemeral_1h_input_tokens`. LiteLLM and genai-prices read it. OpenInference (the tracing layer Phoenix uses) and OpenLIT keep only the total, so every write is priced at the 5-minute rate: cache-write spend shows about 37% lower than it is. Tracked for OpenInference in [Arize-ai/openinference#4462](https://github.com/Arize-ai/openinference/issues/4462); still the case on OpenLIT `main`.
+Each tool is scored against its own unit prices (see [how a case is scored](#how-a-case-is-scored)). The **Bill** column is the cost at LiteLLM's and genai-prices' unit prices, which agree with each other; the Anthropic and Gemini 3.1 Pro prices were also checked against the providers' pricing pages on 2026-12-10.
 
-**Gemini thinking tokens left out (OpenLIT 1.45.0).** Google bills thinking at the output rate. OpenLIT records `reasoning_tokens` on the span but prices only the answer tokens. Fixed on `main` in [openlit/openlit#1694](https://github.com/openlit/openlit/pull/1694), but not yet released: 1.45.0 (Aug 2026) is still the newest version on PyPI.
-
-**No long-prompt prices (OpenLIT).** Its price format has one price per token type, so prompts over a model's long-context threshold are billed at the short-prompt rate: here 80% low on Haiku 5.5 and 50% low on Gemini 3.1 Pro.
-
-### Also found along the way
-
-- **OpenLIT price list:** it has Sonnet 5.5 cache reads at $0.20 per million tokens; Anthropic charges $0.10. Since the test uses each tool's own prices, this doesn't show in the table, but a real cache-heavy Sonnet 5.5 app would see cache reads at twice their cost. It also has no prices for `gpt-6.1-sol` or `gemini-3.5-flash`, so those calls show $0.
-- **OpenLIT on Windows:** 1.45.0 reads an absolute `pricing_json` path such as `C:\prices.json` as a URL, fails to fetch it, and prices every call at $0. Fixed on `main`, not yet released. The test passes a relative path to work around it.
+| Case | Bill | LiteLLM | genai-prices | Phoenix | OpenLIT |
+| --- | ---: | :---: | :---: | :---: | :---: |
+| `openai-basic` | $0.0070 | pass | pass | pass | missing: model |
+| `openai-cached` | $0.0068 | pass | pass | pass | missing: model |
+| `openai-reasoning` | $0.0320 | pass | pass | pass | missing: model |
+| `openai-long-context` | $1.2150 | pass | pass | pass | missing: model |
+| `anthropic-basic` | $0.0070 | pass | pass | pass | pass |
+| `anthropic-cache-read` | $0.0043 | pass | pass | pass | pass |
+| `anthropic-cache-write-5m` | $0.0259 | pass | pass | pass | pass |
+| **`anthropic-cache-write-1h`** | **$0.0394** | pass | pass | **$0.0259 (−34.3%)** | **$0.0259 (−34.3%)** |
+| `anthropic-long-context-cached` | $0.0305 | pass | pass | pass | missing: long price (shows $0.0061) |
+| `gemini-basic` | $0.0060 | pass | pass | pass | missing: model |
+| `gemini-thinking` | $0.0195 | pass | pass | pass | missing: model |
+| **`gemini-pro-thinking`** | **$0.0220** | pass | pass | pass | **$0.0076 (−65.5%)** |
+| `gemini-cached` | $0.0060 | pass | pass | pass | missing: model |
+| `gemini-long-context` | $1.0180 | pass | pass | pass | missing: long price (shows $0.5120) |
 
 Raw results, with every expected and reported cost, are in [`results/`](results/).
 
+---
+
+## What goes wrong, and why
+
+### 1. One-hour cache writes priced at the five-minute rate (Phoenix, OpenLIT)
+
+Anthropic bills a cache write by how long it is kept: 1.25× the input price for 5 minutes, 2× for 1 hour. The API reports the split, but both tools keep only the total.
+
+```mermaid
+flowchart LR
+    A["Anthropic response<br/>cache_creation_input_tokens: 9000<br/>ephemeral_5m: 0<br/>ephemeral_1h: 9000"] --> B{"Does the tool read<br/>the 5m / 1h split?"}
+    B -- "yes<br/>(LiteLLM, genai-prices)" --> C["9000 × input × 2.00<br/>= $0.0360"]
+    B -- "no, total only<br/>(OpenInference → Phoenix, OpenLIT)" --> D["9000 × input × 1.25<br/>= $0.0225"]
+    C --> E["call cost $0.0394<br/>matches the bill"]
+    D --> F["call cost $0.0259<br/>34% low"]
+```
+
+### 2. Gemini thinking tokens left out (OpenLIT 1.45.0)
+
+Gemini reports thinking tokens in `thoughtsTokenCount`, apart from the answer in `candidatesTokenCount`, and bills both at the output rate. OpenLIT 1.45.0 records the thinking count on the span, but prices only the answer.
+
+```mermaid
+flowchart LR
+    A["Gemini response<br/>candidates: 300<br/>thoughts: 1200"] --> B["billed output<br/>= 300 + 1200 = 1500"]
+    A --> C["OpenLIT 1.45.0 output<br/>= 300"]
+    B --> D["$0.0220"]
+    C --> E["$0.0076 (65% low)"]
+```
+
+Already fixed on OpenLIT `main` ([#1694](https://github.com/openlit/openlit/pull/1694)), but not released: 1.45.0 (Aug 2026) is still the newest version on PyPI.
+
+### 3. No long-prompt prices (OpenLIT)
+
+OpenLIT's price format has one price per token type. Prompts past a model's long-context threshold are billed at the short-prompt rate: 80% low on Haiku 5.5 over 100k, 50% low on Gemini 3.1 Pro over 200k.
+
+### Also found along the way
+
+- **Price list (OpenLIT):** Sonnet 5.5 cache reads at $0.20 per million tokens; Anthropic charges $0.10. The test uses each tool's own prices, so this doesn't show in the table, but a real app would see cache reads at twice their cost. Already reported in [openlit#2114](https://github.com/openlit/openlit/issues/2114).
+- **Windows (OpenLIT 1.45.0):** an absolute `pricing_json` path such as `C:\prices.json` is read as a URL, fails to load, and every call is priced at $0. Fixed on `main`, not yet released. The test passes a relative path to work around it.
+- **Prices downloaded at runtime (OpenLIT):** by default OpenLIT fetches prices from its GitHub `main` branch on every start, so the same version can report different costs on different days. The test pins a copy in [`pricing/`](pricing/).
+
+---
+
+## Reported upstream
+
+| Problem | Tool | Status |
+| --- | --- | --- |
+| 1-hour cache writes priced at the 5-minute rate | OpenInference (Phoenix) | [Arize-ai/openinference#4462](https://github.com/Arize-ai/openinference/issues/4462), open |
+| 1-hour cache writes priced at the 5-minute rate | OpenLIT | [openlit/openlit#2222](https://github.com/openlit/openlit/issues/2222), open |
+| No long-context prices | OpenLIT | [openlit/openlit#2223](https://github.com/openlit/openlit/issues/2223), open |
+| Sonnet 5.5 cache-read price | OpenLIT | [openlit/openlit#2114](https://github.com/openlit/openlit/issues/2114), fix in [#2115](https://github.com/openlit/openlit/pull/2115) |
+| Gemini thinking tokens left out of cost | OpenLIT | fixed in [#1694](https://github.com/openlit/openlit/pull/1694), not released |
+
+---
+
 ## How it works
 
+```mermaid
+flowchart TB
+    subgraph cases["cases.py: 14 cases"]
+        U["usage block<br/>(exact provider format)"]
+        BL["bill<br/>(tokens × price type × multiplier,<br/>with a link to the provider's rule)"]
+    end
+
+    U --> M["mock_provider.py<br/>local server in OpenAI / Anthropic / Gemini format"]
+    M --> T1["Phoenix"]
+    M --> T2["OpenLIT"]
+    M --> T3["LiteLLM"]
+    M --> T4["genai-prices"]
+
+    T1 --> R["cost the tool reports"]
+    T2 --> R
+    T3 --> R
+    T4 --> R
+
+    BL --> E["expected cost<br/>= bill × the tool's own unit prices"]
+    P["tool's price list"] --> E
+
+    R --> C{"compare<br/>(within $0.000000001)"}
+    E --> C
+    C --> O["pass / wrong cost / missing price<br/>results/&lt;tool&gt;-&lt;version&gt;.json"]
 ```
-case usage block ──> local fake provider API ──> official SDK (openai / anthropic / google-genai)
-                                                     │  traced by the official OpenInference instrumentor
-                                                     ▼
-                                        tool under test (run locally) ──> cost it computes
-                                                                              │
-                     provider's billing rules × the tool's own unit prices ──> expected cost ──> compare
+
+Each tool sees the call the way it would in production:
+
+```mermaid
+flowchart LR
+    MOCK[("local mock provider")]
+
+    MOCK --> SDK["official SDK<br/>openai / anthropic / google-genai"]
+    SDK -- "traced by OpenInference<br/>instrumentors, OTLP export" --> PH["Phoenix server (run locally)<br/>cost read back over GraphQL"]
+    SDK -- "instrumented by<br/>openlit.init()" --> OL["OpenLIT SDK<br/>gen_ai.usage.cost on each span"]
+    MOCK --> LC["litellm.completion()"] --> LL["LiteLLM<br/>response_cost"]
+    MOCK --> RB["raw response body"] --> GP["genai-prices<br/>extract_usage() + calc_price()"]
 ```
 
-- **Real code path, no API keys, no cost.** A small local server answers in each provider's real response format. Phoenix gets traces from the official SDKs and OpenInference instrumentors; OpenLIT instruments the same SDKs and puts `gen_ai.usage.cost` on each span; LiteLLM makes its own `litellm.completion()` call and reports `response_cost`; genai-prices reads the raw response body with `extract_usage()`. Each tool sees exactly what it would see from a live call.
-- **Fair to the tool.** The expected cost uses the tool's *own* price table. A tool is judged on its arithmetic and billing rules, not on whether its price list is up to date. When it has no price at all for what the bill needs, the case is a *missing price*, never a pass.
-- **Every rule is sourced.** Each case links to the provider document that defines how it is billed ([`cases.py`](llm_cost_check/cases.py)).
-- **Cases are self-checked.** [`tests/test_cases.py`](tests/test_cases.py) checks that every case bills each token exactly once and that long-prompt cases sit on the right side of the threshold, so a typo can't look like a tool bug.
+- Phoenix and OpenLIT each run in their own virtualenv, so their instrumentation doesn't clash.
+- Phoenix runs fully offline (`PHOENIX_ALLOW_EXTERNAL_RESOURCES=false`, `PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE=true`).
+- LiteLLM uses the price map shipped in its version (`LITELLM_LOCAL_MODEL_COST_MAP=True`).
 
-## The cases
+---
 
-| Provider | Model | Cases |
-| --- | --- | --- |
-| OpenAI | gpt-6.1-sol | plain, cache hit, reasoning, prompt over 272k |
-| Anthropic | claude-sonnet-5-5, claude-haiku-5-5 | plain, cache hit, 5-minute write, 1-hour write, long prompt only counting cache reads |
-| Gemini | gemini-3.5-flash, gemini-3.1-pro-preview | plain, thinking tokens (Flash and Pro), cache hit, prompt over 200k |
+## How each provider reports tokens
+
+Getting these right is most of the job. Each case's bill follows these rules, linked to the provider's own docs in [`cases.py`](llm_cost_check/cases.py).
+
+```mermaid
+flowchart TB
+    subgraph OpenAI
+        direction TB
+        OP["prompt_tokens: 10,000"] --> OC["of which cached_tokens: 8,000<br/>→ cache-read price"]
+        OP --> OU["remaining 2,000<br/>→ input price"]
+        OCT["completion_tokens: 3,000"] --> OR["of which reasoning_tokens: 2,500<br/>already inside → output price"]
+    end
+
+    subgraph Anthropic
+        direction TB
+        AI["input_tokens: 200<br/>→ input price"]
+        AR["cache_read_input_tokens<br/>→ cache-read price (added on top)"]
+        AW["cache_creation_input_tokens<br/>→ 1.25× (5m) or 2× (1h) input<br/>(added on top)"]
+    end
+
+    subgraph Gemini
+        direction TB
+        GP["promptTokenCount: 10,000"] --> GC["of which cachedContentTokenCount: 8,000<br/>→ cache-read price"]
+        GP --> GU["remaining 2,000<br/>→ input price"]
+        GCA["candidatesTokenCount: 400"] --> GO["output = candidates + thoughts<br/>→ output price"]
+        GT["thoughtsTokenCount: 1,600<br/>(separate, added on top)"] --> GO
+    end
+```
+
+Long-prompt thresholds count every input token. For Haiku 5.5, that includes cache reads and writes, so 50k fresh input plus 60k cache reads is a 110k prompt, priced at the long-context rate.
+
+---
+
+## How a case is scored
+
+```mermaid
+flowchart TB
+    S["case + tool"] --> Q1{"Does the tool have a price<br/>for this model and every<br/>token type the bill uses?"}
+    Q1 -- no --> G["MISSING PRICE<br/>(a gap in its price data,<br/>reported apart, never a pass)"]
+    Q1 -- yes --> X["expected = Σ tokens × tool's price × multiplier"]
+    X --> Q2{"reported within<br/>$0.000000001 of expected?"}
+    Q2 -- yes --> P["PASS"]
+    Q2 -- no --> F["WRONG COST<br/>(a billing-rule bug)"]
+```
+
+**Why the tool's own prices?** Price lists go stale, and every tool updates on its own schedule. Using the tool's own unit prices means a tool is judged only on what it controls in code: reading the usage block and applying the billing rules. A stale price is a different problem; the price-list issues listed above were checked by hand against the providers' pricing pages.
+
+**How the cases are kept honest:** [`tests/test_cases.py`](tests/test_cases.py) runs in CI and checks that:
+
+- every case bills each token exactly once, by that provider's counting rules
+- usage totals agree with their parts
+- long-prompt cases are over the threshold, and the others are under it
+- a missing price raises an error instead of being guessed
+
+A typo in a case can't show up as a tool bug.
+
+**Checking the checker:** a control run feeds LiteLLM deliberately different token counts and confirms its reported cost moves exactly as expected, so the mock really drives each tool's numbers.
+
+---
+
+## All 14 cases
+
+| Case | Model | What it tests | Usage block (as the provider sends it) | Bill |
+| --- | --- | --- | --- | --- |
+| `openai-basic` | gpt-6.1-sol | plain request | `prompt_tokens 1000, completion_tokens 500` | 1,000 input + 500 output |
+| `openai-cached` | gpt-6.1-sol | cached tokens are inside `prompt_tokens` | `prompt_tokens 10000 (cached_tokens 8000), completion_tokens 200` | 2,000 input + 8,000 cache read + 200 output |
+| `openai-reasoning` | gpt-6.1-sol | reasoning tokens are inside `completion_tokens` | `prompt_tokens 1000, completion_tokens 3000 (reasoning_tokens 2500)` | 1,000 input + 3,000 output |
+| `openai-long-context` | gpt-6.1-sol | prompt over 272k | `prompt_tokens 300000, completion_tokens 1000` | 300,000 input + 1,000 output, long-context rates |
+| `anthropic-basic` | claude-sonnet-5-5 | plain request | `input_tokens 1000, output_tokens 500` | 1,000 input + 500 output |
+| `anthropic-cache-read` | claude-sonnet-5-5 | cache reads are outside `input_tokens` | `input 200, cache_read 9000, output 300` | 200 input + 9,000 cache read + 300 output |
+| `anthropic-cache-write-5m` | claude-sonnet-5-5 | 5-minute write is 1.25× input | `input 200, cache_creation 9000 (5m 9000), output 300` | 200 input + 9,000 × input × 1.25 + 300 output |
+| `anthropic-cache-write-1h` | claude-sonnet-5-5 | 1-hour write is 2× input | `input 200, cache_creation 9000 (1h 9000), output 300` | 200 input + 9,000 × input × 2 + 300 output |
+| `anthropic-long-context-cached` | claude-haiku-5-5 | over 100k only once cache reads count | `input 50000, cache_read 60000, output 1000` | all at long-context rates |
+| `gemini-basic` | gemini-3.5-flash | plain request | `promptTokenCount 1000, candidatesTokenCount 500` | 1,000 input + 500 output |
+| `gemini-thinking` | gemini-3.5-flash | thinking tokens are separate | `prompt 1000, candidates 400, thoughts 1600` | 1,000 input + 2,000 output |
+| `gemini-pro-thinking` | gemini-3.1-pro-preview | same, on a Pro model | `prompt 2000, candidates 300, thoughts 1200` | 2,000 input + 1,500 output |
+| `gemini-cached` | gemini-3.5-flash | cached tokens are inside `promptTokenCount` | `prompt 10000 (cachedContent 8000), candidates 200` | 2,000 input + 8,000 cache read + 200 output |
+| `gemini-long-context` | gemini-3.1-pro-preview | prompt over 200k | `promptTokenCount 250000, candidatesTokenCount 1000` | 250,000 input + 1,000 output, long-context rates |
+
+Sources: [OpenAI chat object](https://platform.openai.com/docs/api-reference/chat/object), [Anthropic pricing](https://docs.anthropic.com/en/docs/about-claude/pricing), [Gemini usage metadata](https://ai.google.dev/api/generate-content#UsageMetadata), [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing).
+
+---
 
 ## Run it
 
 Needs Python 3.10+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
+# the runner, LiteLLM and genai-prices
 uv venv .venv && uv pip install --python .venv -e .
+
+# tools that run in their own environment
 uv venv .tools/phoenix-venv && uv pip install --python .tools/phoenix-venv arize-phoenix==22.2.0
 uv venv .tools/openlit-venv && uv pip install --python .tools/openlit-venv openlit==1.45.0 openai anthropic google-genai
-python -m unittest discover -s tests -t .      # check the cases
-python -m llm_cost_check.run                   # every tool; or name some: run litellm genai-prices
+
+# check the cases themselves
+python -m unittest discover -s tests -t .
+
+# run every tool, or name some
+python -m llm_cost_check.run
+python -m llm_cost_check.run litellm genai-prices
 ```
 
-Every tool runs offline with the prices shipped in its version (`LITELLM_LOCAL_MODEL_COST_MAP=True` for LiteLLM). OpenLIT normally downloads prices from its GitHub `main` branch at startup, so the test uses a pinned copy ([`pricing/`](pricing/)). Phoenix also has its startup downloads and price updates turned off (`PHOENIX_ALLOW_EXTERNAL_RESOURCES=false`, `PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE=true`). So a run is repeatable. Phoenix takes a few minutes to start the first time.
+The run prints the table and writes `results/<tool>-<version>.json`. It exits non-zero when any case doesn't match. Phoenix takes a few minutes to start the first time, while it sets up its database.
 
-## Next
+---
 
-- Langfuse, traceroot, Helicone and SigNoz adapters (need Docker)
-- tokencost: skipped for now; its built-in prices cover none of these models, and it fills them from LiteLLM's list
-- Streaming responses, the OpenAI Responses API, gateway-reported cost (`usage.cost`)
-- A results page
+## Add a tool
+
+A tool is one small class in [`llm_cost_check/tools/`](llm_cost_check/tools/) with four members:
+
+```python
+class MyTool:
+    name = "MyTool"
+
+    def version(self) -> str: ...
+
+    def prices(self, case) -> dict[str, float]:
+        # the tool's own unit prices, per token:
+        # {"input": ..., "output": ..., "cache_read": ..., "cache_write": ..., "input@long": ...}
+        # leave out anything the tool doesn't have: that becomes a "missing price", not a guess
+        ...
+
+    def costs(self, cases, mock_url) -> dict[str, float | None]:
+        # send each case through the tool the way an app would, pointed at mock_url,
+        # and return {case.id: the cost the tool reports}
+        ...
+```
+
+```mermaid
+sequenceDiagram
+    participant Run as run.py
+    participant Mock as mock provider
+    participant Tool as your adapter
+    Run->>Mock: start
+    Run->>Tool: costs(cases, mock_url)
+    loop each case
+        Tool->>Mock: request /case/<id>/...
+        Mock-->>Tool: provider-format response with that case's usage
+        Tool->>Tool: let the tool compute its cost
+    end
+    Tool-->>Run: {case id: reported cost}
+    Run->>Tool: prices(case)
+    Run->>Run: expected cost, compare, write results
+```
+
+Then register it in `make_tools()` in [`run.py`](llm_cost_check/run.py).
+
+---
+
+## Project layout
+
+```
+llm_cost_check/
+  cases.py                the 14 cases: usage blocks, bills, sources
+  mock_provider.py        local server speaking OpenAI, Anthropic and Gemini formats
+  calls.py                one call per case with the official SDKs (used for Phoenix)
+  run.py                  runs the tools, scores, prints, saves results
+  tools/
+    phoenix.py            starts Phoenix, sends OTLP traces, reads costs over GraphQL
+    openlit_tool.py       runs OpenLIT in its own virtualenv
+    openlit_worker.py     the part that runs inside that virtualenv
+    litellm_tool.py       litellm.completion() → response_cost
+    genai_prices_tool.py  extract_usage() + calc_price()
+pricing/                  pinned copy of OpenLIT's price file
+results/                  one JSON file per tool and version
+tests/test_cases.py       self-checks on the cases
+```
+
+---
+
+## Limits
+
+- Non-streaming chat calls only, for now. Streaming responses and the OpenAI Responses API are next.
+- Gateway-reported cost (for example `usage.cost` from routers) isn't covered yet.
+- tokencost was considered and left out: its built-in prices cover none of these models, and it fills them from LiteLLM's list, so it would re-test LiteLLM.
+- Langfuse, traceroot, Helicone and SigNoz run as servers and need Docker; their adapters are next.
 
 Found a case a tool gets wrong? Open an issue with the provider's usage block and the doc that says how it's billed.
 
