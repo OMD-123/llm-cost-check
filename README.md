@@ -205,29 +205,33 @@ flowchart LR
 
 Getting these right is most of the job. Each case's bill follows these rules, linked to the provider's own docs in [`cases.py`](llm_cost_check/cases.py).
 
+**OpenAI:** cached and reasoning tokens are counted *inside* the totals.
+
 ```mermaid
-flowchart TB
-    subgraph OpenAI
-        direction TB
-        OP["prompt_tokens: 10,000"] --> OC["of which cached_tokens: 8,000<br/>→ cache-read price"]
-        OP --> OU["remaining 2,000<br/>→ input price"]
-        OCT["completion_tokens: 3,000"] --> OR["of which reasoning_tokens: 2,500<br/>already inside → output price"]
-    end
+flowchart LR
+    OP["prompt_tokens: 10,000"] --> OC["cached_tokens: 8,000<br/>→ cache-read price"]
+    OP --> OU["the other 2,000<br/>→ input price"]
+    OCT["completion_tokens: 3,000"] --> OR["includes reasoning_tokens: 2,500<br/>→ all 3,000 at output price"]
+```
 
-    subgraph Anthropic
-        direction TB
-        AI["input_tokens: 200<br/>→ input price"]
-        AR["cache_read_input_tokens<br/>→ cache-read price (added on top)"]
-        AW["cache_creation_input_tokens<br/>→ 1.25× (5m) or 2× (1h) input<br/>(added on top)"]
-    end
+**Anthropic:** cache reads and writes are counted *outside* `input_tokens`, and added on top.
 
-    subgraph Gemini
-        direction TB
-        GP["promptTokenCount: 10,000"] --> GC["of which cachedContentTokenCount: 8,000<br/>→ cache-read price"]
-        GP --> GU["remaining 2,000<br/>→ input price"]
-        GCA["candidatesTokenCount: 400"] --> GO["output = candidates + thoughts<br/>→ output price"]
-        GT["thoughtsTokenCount: 1,600<br/>(separate, added on top)"] --> GO
-    end
+```mermaid
+flowchart LR
+    AI["input_tokens: 200"] --> AIP["→ input price"]
+    AR["cache_read_input_tokens"] --> ARP["→ cache-read price"]
+    AW["cache_creation_input_tokens"] --> AW5["ephemeral_5m → 1.25× input"]
+    AW --> AW1["ephemeral_1h → 2× input"]
+```
+
+**Gemini:** cached tokens are *inside* `promptTokenCount`; thinking tokens are *outside* `candidatesTokenCount`.
+
+```mermaid
+flowchart LR
+    GP["promptTokenCount: 10,000"] --> GC["cachedContentTokenCount: 8,000<br/>→ cache-read price"]
+    GP --> GU["the other 2,000<br/>→ input price"]
+    GCA["candidatesTokenCount: 400"] --> GO["output = 400 + 1,600<br/>→ output price"]
+    GT["thoughtsTokenCount: 1,600"] --> GO
 ```
 
 Long-prompt thresholds count every input token. For Haiku 5.5, that includes cache reads and writes, so 50k fresh input plus 60k cache reads is a 110k prompt, priced at the long-context rate.
