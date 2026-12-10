@@ -15,11 +15,14 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
-NAME = "Phoenix"
+from ..calls import call
+from ..cases import Case
 
 
 class Phoenix:
     """Runs `phoenix serve` from its own virtualenv, so its dependencies stay apart."""
+
+    name = "Phoenix"
 
     def __init__(self, venv: Path, workdir: Path, port: int = 6006) -> None:
         self.venv = venv
@@ -83,7 +86,8 @@ class Phoenix:
 
     # ----- prices -----
 
-    def prices(self, model: str) -> dict[str, float]:
+    def prices(self, case: Case) -> dict[str, float]:
+        model = case.model
         """The unit prices Phoenix itself uses for `model`, from the manifest it ships with.
 
         A threshold rule's higher price is returned as "<type>@long".
@@ -107,7 +111,30 @@ class Phoenix:
 
     # ----- results -----
 
-    def costs(self, expected_cases: int, timeout: float = 60) -> dict[str, float | None]:
+    def costs(self, cases: list[Case], mock_url: str) -> dict[str, float | None]:
+        """Call each case through the official SDKs, traced into Phoenix, and read back its costs."""
+        from openinference.instrumentation.anthropic import AnthropicInstrumentor
+        from openinference.instrumentation.google_genai import GoogleGenAIInstrumentor
+        from openinference.instrumentation.openai import OpenAIInstrumentor
+
+        instrumentors = [OpenAIInstrumentor(), AnthropicInstrumentor(), GoogleGenAIInstrumentor()]
+        self.start()
+        try:
+            provider = self.tracer_provider()
+            for inst in instrumentors:
+                inst.instrument(tracer_provider=provider)
+            try:
+                for case in cases:
+                    call(case, mock_url)
+                provider.force_flush()
+            finally:
+                for inst in instrumentors:
+                    inst.uninstrument()
+            return self._read_costs(expected_cases=len(cases))
+        finally:
+            self.stop()
+
+    def _read_costs(self, expected_cases: int, timeout: float = 60) -> dict[str, float | None]:
         """Case id -> total cost Phoenix computed for that case's span (None if it computed none)."""
         query = """
         query ($first: Int!) {

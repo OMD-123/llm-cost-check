@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-cost-check"
-version = "0.1.0"
+version = "0.2.0"
 description = "Does your LLM observability tool get your bill right? Real provider responses, official SDKs and tracing, checked against what the provider bills."
 readme = "README.md"
 license = "MIT"
@@ -20,6 +20,8 @@ dependencies = [
   "opentelemetry-sdk",
   "opentelemetry-exporter-otlp-proto-http",
   "httpx",
+  "litellm",
+  "genai-prices",
 ]
 
 [project.urls]
