@@ -67,7 +67,7 @@ python -m unittest discover -s tests -t .      # check the cases
 python -m llm_cost_check.run                   # every tool; or name some: run litellm genai-prices
 ```
 
-Every tool runs offline with the prices shipped in its version (`LITELLM_LOCAL_MODEL_COST_MAP=True` for LiteLLM). Phoenix runs (`PHOENIX_ALLOW_EXTERNAL_RESOURCES=false`, `PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE=true`), so a run is repeatable.
+Every tool runs offline with the prices shipped in its version (`LITELLM_LOCAL_MODEL_COST_MAP=True` for LiteLLM). Phoenix also has its startup downloads and price updates turned off (`PHOENIX_ALLOW_EXTERNAL_RESOURCES=false`, `PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE=true`). So a run is repeatable. Phoenix takes a few minutes to start the first time.
 
 ## Next
 
