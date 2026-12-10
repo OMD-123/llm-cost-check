@@ -35,7 +35,8 @@ class GenAIPrices:
             base = getattr(value, "base", value)
             tiers = getattr(value, "tiers", None) or []
             prices[kind] = float(base) / 1_000_000
-            prices[f"{kind}@long"] = float(tiers[-1].price if tiers else base) / 1_000_000
+            if tiers:  # only a real long-prompt price, never a stand-in
+                prices[f"{kind}@long"] = float(tiers[-1].price) / 1_000_000
         return prices
 
     def costs(self, cases: list[Case], mock_url: str) -> dict[str, float | None]:

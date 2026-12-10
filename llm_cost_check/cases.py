@@ -186,6 +186,17 @@ CASES: list[Case] = [
         tags=["reasoning"],
     ),
     Case(
+        id="gemini-pro-thinking",
+        provider="gemini",
+        model="gemini-3.1-pro-preview",
+        title="Thinking tokens on a Pro model (reported apart from the answer)",
+        usage={"promptTokenCount": 2000, "candidatesTokenCount": 300, "thoughtsTokenCount": 1200, "totalTokenCount": 3500},
+        bill=[Charge(2000, "input"), Charge(1500, "output")],
+        prompt_length=2000,
+        source=GEMINI_PRICING,
+        tags=["reasoning"],
+    ),
+    Case(
         id="gemini-cached",
         provider="gemini",
         model="gemini-3.5-flash",

@@ -40,7 +40,8 @@ class LiteLLM:
             prices[kind] = entry[key]
             # Long-prompt price, e.g. input_cost_per_token_above_200k_tokens (no batch/flex suffix).
             long = [v for k, v in entry.items() if re.fullmatch(rf"{key}_above_\d+k_tokens", k)]
-            prices[f"{kind}@long"] = long[0] if long else entry[key]
+            if long:  # only a real long-prompt price, never a stand-in
+                prices[f"{kind}@long"] = long[0]
         return prices
 
     def costs(self, cases: list[Case], mock_url: str) -> dict[str, float | None]:

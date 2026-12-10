@@ -106,7 +106,8 @@ class Phoenix:
                 continue
             prices[p["token_type"]] = p["base_rate"]
             custom = p.get("customization") or {}
-            prices[f"{p['token_type']}@long"] = custom.get("new_rate", p["base_rate"])
+            if "new_rate" in custom:  # only a real long-prompt price, never a stand-in
+                prices[f"{p['token_type']}@long"] = custom["new_rate"]
         return prices
 
     # ----- results -----

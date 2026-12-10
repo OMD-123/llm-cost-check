@@ -29,12 +29,16 @@ def make_tools(names: list[str]) -> list:
             from .tools.litellm_tool import LiteLLM
 
             tools.append(LiteLLM())
+        elif name == "openlit":
+            from .tools.openlit_tool import OpenLIT
+
+            tools.append(OpenLIT(venv=ROOT / ".tools/openlit-venv", pricing_json=ROOT / "pricing/openlit-pricing.json"))
         elif name == "genai-prices":
             from .tools.genai_prices_tool import GenAIPrices
 
             tools.append(GenAIPrices())
         else:
-            raise SystemExit(f"unknown tool {name!r}; use phoenix, litellm or genai-prices")
+            raise SystemExit(f"unknown tool {name!r}; use phoenix, litellm, genai-prices or openlit")
     return tools
 
 
@@ -43,21 +47,27 @@ def check(tool, mock_url: str) -> list[dict]:
     actual = tool.costs(CASES, mock_url)
     rows = []
     for case in CASES:
-        expected = expected_cost(case, tool.prices(case))
         got = actual.get(case.id)
-        rows.append(
-            {
-                "case": case.id,
-                "provider": case.provider,
-                "model": case.model,
-                "title": case.title,
-                "expected_usd": round(expected, 10),
-                "tool_usd": None if got is None else round(got, 10),
-                "difference_pct": None if got is None or not expected else round((got - expected) / expected * 100, 2),
-                "pass": got is not None and abs(got - expected) <= TOLERANCE,
-                "source": case.source,
-            }
+        row = {"case": case.id, "provider": case.provider, "model": case.model, "title": case.title, "source": case.source}
+        try:
+            expected = expected_cost(case, tool.prices(case))
+        except KeyError as missing:
+            # The tool has no price for this model, or for a token type the bill needs
+            # (e.g. no long-prompt price). That is a gap in its price data, reported apart
+            # from billing-rule errors, never as a pass.
+            row.update(status="gap", missing_price=str(missing).strip("'\""), expected_usd=None,
+                       tool_usd=None if got is None else round(got, 10), difference_pct=None, **{"pass": False})
+            rows.append(row)
+            continue
+        ok = got is not None and abs(got - expected) <= TOLERANCE
+        row.update(
+            status="pass" if ok else "fail",
+            expected_usd=round(expected, 10),
+            tool_usd=None if got is None else round(got, 10),
+            difference_pct=None if got is None or not expected else round((got - expected) / expected * 100, 2),
+            **{"pass": ok},
         )
+        rows.append(row)
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
     slug = tool.name.lower().replace(" ", "-")
@@ -68,7 +78,7 @@ def check(tool, mock_url: str) -> list[dict]:
 
 
 def main(argv: list[str]) -> int:
-    tools = make_tools(argv or ["litellm", "genai-prices", "phoenix"])
+    tools = make_tools(argv or ["litellm", "genai-prices", "openlit", "phoenix"])
     server, mock_url = mock_provider.start()
     results = {}
     try:
@@ -79,14 +89,21 @@ def main(argv: list[str]) -> int:
 
     names = list(results)
     print()
-    print(f"{'case':32}" + "".join(f"{n:>16}" for n in names))
+    print(f"{'case':32}" + "".join(f"{n:>22}" for n in names))
     for i, case in enumerate(CASES):
         cells = []
         for n in names:
             r = results[n][i]
-            cells.append("PASS" if r["pass"] else ("no cost" if r["tool_usd"] is None else f"FAIL {r['difference_pct']:+.1f}%"))
-        print(f"{case.id:32}" + "".join(f"{c:>16}" for c in cells))
-    print(f"{'matches the bill':32}" + "".join(f"{sum(r['pass'] for r in results[n]):>13}/{len(CASES):<2}" for n in names))
+            if r["status"] == "gap":
+                cells.append(f"gap: no {r['missing_price']}" if r["missing_price"] != r["model"] else "gap: no model")
+            elif r["status"] == "pass":
+                cells.append("PASS")
+            else:
+                cells.append("no cost" if r["tool_usd"] is None else f"FAIL {r['difference_pct']:+.1f}%")
+        print(f"{case.id:32}" + "".join(f"{c:>22}" for c in cells))
+    print(f"{'matches the bill':32}" + "".join(f"{sum(r['pass'] for r in results[n]):>19}/{len(CASES):<2}" for n in names))
+    print(f"{'wrong cost':32}" + "".join(f"{sum(r['status'] == 'fail' for r in results[n]):>22}" for n in names))
+    print(f"{'missing price (gap)':32}" + "".join(f"{sum(r['status'] == 'gap' for r in results[n]):>22}" for n in names))
     return 0 if all(r["pass"] for rows in results.values() for r in rows) else 1
 
 

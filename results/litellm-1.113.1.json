@@ -8,143 +8,168 @@
       "provider": "openai",
       "model": "gpt-6.1-sol",
       "title": "Plain request",
+      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)",
+      "status": "pass",
       "expected_usd": 0.007,
       "tool_usd": 0.007,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)"
+      "pass": true
     },
     {
       "case": "openai-cached",
       "provider": "openai",
       "model": "gpt-6.1-sol",
       "title": "Prompt cache hit (cached tokens are inside prompt_tokens)",
+      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)",
+      "status": "pass",
       "expected_usd": 0.0068,
       "tool_usd": 0.0068,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)"
+      "pass": true
     },
     {
       "case": "openai-reasoning",
       "provider": "openai",
       "model": "gpt-6.1-sol",
       "title": "Reasoning tokens (inside completion_tokens)",
+      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)",
+      "status": "pass",
       "expected_usd": 0.032,
       "tool_usd": 0.032,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://platform.openai.com/docs/api-reference/chat/object (prompt_tokens includes cached_tokens; completion_tokens includes reasoning_tokens)"
+      "pass": true
     },
     {
       "case": "openai-long-context",
       "provider": "openai",
       "model": "gpt-6.1-sol",
       "title": "Long prompt over the 272k price threshold",
+      "source": "OpenAI pricing: higher rates for prompts over 272k tokens",
+      "status": "pass",
       "expected_usd": 1.215,
       "tool_usd": 1.215,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "OpenAI pricing: higher rates for prompts over 272k tokens"
+      "pass": true
     },
     {
       "case": "anthropic-basic",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
       "title": "Plain request",
+      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)",
+      "status": "pass",
       "expected_usd": 0.007,
       "tool_usd": 0.007,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)"
+      "pass": true
     },
     {
       "case": "anthropic-cache-read",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
       "title": "Cache hit (input_tokens excludes cached tokens)",
+      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)",
+      "status": "pass",
       "expected_usd": 0.0043,
       "tool_usd": 0.0043,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)"
+      "pass": true
     },
     {
       "case": "anthropic-cache-write-5m",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
       "title": "5-minute cache write (1.25x input)",
+      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)",
+      "status": "pass",
       "expected_usd": 0.0259,
       "tool_usd": 0.0259,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)"
+      "pass": true
     },
     {
       "case": "anthropic-cache-write-1h",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
       "title": "1-hour cache write (2x input)",
+      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)",
+      "status": "pass",
       "expected_usd": 0.0394,
       "tool_usd": 0.0394,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (prompt caching multipliers)"
+      "pass": true
     },
     {
       "case": "anthropic-long-context-cached",
       "provider": "anthropic",
       "model": "claude-haiku-5-5",
       "title": "Over 100k only when cache reads are counted",
+      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (Claude Haiku 5.5 long context)",
+      "status": "pass",
       "expected_usd": 0.0305,
       "tool_usd": 0.0305,
       "difference_pct": -0.0,
-      "pass": true,
-      "source": "https://docs.anthropic.com/en/docs/about-claude/pricing (Claude Haiku 5.5 long context)"
+      "pass": true
     },
     {
       "case": "gemini-basic",
       "provider": "gemini",
       "model": "gemini-3.5-flash",
       "title": "Plain request",
+      "source": "https://ai.google.dev/api/generate-content#UsageMetadata (promptTokenCount includes cachedContentTokenCount; thoughtsTokenCount is separate from candidatesTokenCount)",
+      "status": "pass",
       "expected_usd": 0.006,
       "tool_usd": 0.006,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://ai.google.dev/api/generate-content#UsageMetadata (promptTokenCount includes cachedContentTokenCount; thoughtsTokenCount is separate from candidatesTokenCount)"
+      "pass": true
     },
     {
       "case": "gemini-thinking",
       "provider": "gemini",
       "model": "gemini-3.5-flash",
       "title": "Thinking tokens (reported apart from the answer)",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing (output price includes thinking tokens; higher price for prompts over 200k)",
+      "status": "pass",
       "expected_usd": 0.0195,
       "tool_usd": 0.0195,
       "difference_pct": -0.0,
-      "pass": true,
-      "source": "https://ai.google.dev/gemini-api/docs/pricing (output price includes thinking tokens; higher price for prompts over 200k)"
+      "pass": true
+    },
+    {
+      "case": "gemini-pro-thinking",
+      "provider": "gemini",
+      "model": "gemini-3.1-pro-preview",
+      "title": "Thinking tokens on a Pro model (reported apart from the answer)",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing (output price includes thinking tokens; higher price for prompts over 200k)",
+      "status": "pass",
+      "expected_usd": 0.022,
+      "tool_usd": 0.022,
+      "difference_pct": -0.0,
+      "pass": true
     },
     {
       "case": "gemini-cached",
       "provider": "gemini",
       "model": "gemini-3.5-flash",
       "title": "Context cache hit (cached tokens are inside promptTokenCount)",
+      "source": "https://ai.google.dev/api/generate-content#UsageMetadata (promptTokenCount includes cachedContentTokenCount; thoughtsTokenCount is separate from candidatesTokenCount)",
+      "status": "pass",
       "expected_usd": 0.006,
       "tool_usd": 0.006,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://ai.google.dev/api/generate-content#UsageMetadata (promptTokenCount includes cachedContentTokenCount; thoughtsTokenCount is separate from candidatesTokenCount)"
+      "pass": true
     },
     {
       "case": "gemini-long-context",
       "provider": "gemini",
       "model": "gemini-3.1-pro-preview",
       "title": "Long prompt over the 200k price threshold",
+      "source": "https://ai.google.dev/gemini-api/docs/pricing (output price includes thinking tokens; higher price for prompts over 200k)",
+      "status": "pass",
       "expected_usd": 1.018,
       "tool_usd": 1.018,
       "difference_pct": 0.0,
-      "pass": true,
-      "source": "https://ai.google.dev/gemini-api/docs/pricing (output price includes thinking tokens; higher price for prompts over 200k)"
+      "pass": true
     }
   ]
 }
