@@ -1,0 +1,38 @@
+# Runs the cases through a real Langfuse server. It needs about 4 GB of memory, so it runs
+# here instead of on a laptop. The results are in the run's log and its artifact.
+name: Langfuse
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - docker/langfuse.yml
+      - js/src/**
+      - js/package-lock.json
+      - .github/workflows/langfuse.yml
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: js/package-lock.json
+      - run: npm ci
+        working-directory: js
+      - name: Run the cases
+        working-directory: js
+        env:
+          LLM_COST_CHECK_DEBUG: "1"
+        # A wrong cost is a finding, not a broken build, so only a run that wrote no results fails.
+        run: |
+          rm -f ../results/langfuse-js-*.json
+          npm run check langfuse || ls ../results/langfuse-js-*.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: langfuse-js-results
+          path: results/langfuse-js-*.json

@@ -2,6 +2,7 @@
 
 import unittest
 
+from llm_cost_check import export_cases
 from llm_cost_check.cases import CASES, Charge, Case, expected_cost
 
 
@@ -64,6 +65,10 @@ class CaseTests(unittest.TestCase):
     def test_unknown_price_is_an_error_not_a_guess(self):
         with self.assertRaises(KeyError):
             expected_cost(CASES[0], {"input": 1e-6})
+
+    def test_cases_json_is_up_to_date(self):
+        # Run `python -m llm_cost_check.export_cases` after editing a case.
+        self.assertEqual(export_cases.PATH.read_text(encoding="utf-8"), export_cases.render())
 
 
 if __name__ == "__main__":
