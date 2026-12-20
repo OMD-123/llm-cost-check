@@ -1,7 +1,8 @@
 """Run every case through each tool and report where its cost differs from the bill.
 
-    python -m llm_cost_check.run                 # all tools
+    python -m llm_cost_check.run                 # every tool that runs without Docker
     python -m llm_cost_check.run litellm phoenix # some of them
+    python -m llm_cost_check.run langfuse        # needs Docker
 """
 
 from __future__ import annotations
@@ -37,8 +38,12 @@ def make_tools(names: list[str]) -> list:
             from .tools.genai_prices_tool import GenAIPrices
 
             tools.append(GenAIPrices())
+        elif name == "langfuse":
+            from .tools.langfuse_tool import Langfuse
+
+            tools.append(Langfuse(venv=ROOT / ".tools/langfuse-venv", compose=ROOT / "docker/langfuse.yml", version="4.101.0"))
         else:
-            raise SystemExit(f"unknown tool {name!r}; use phoenix, litellm, genai-prices or openlit")
+            raise SystemExit(f"unknown tool {name!r}; use phoenix, litellm, genai-prices, openlit or langfuse")
     return tools
 
 
@@ -49,6 +54,8 @@ def check(tool, mock_url: str) -> list[dict]:
     for case in CASES:
         got = actual.get(case.id)
         row = {"case": case.id, "provider": case.provider, "model": case.model, "title": case.title, "source": case.source}
+        if hasattr(tool, "details"):
+            row.update(tool.details(case))
         try:
             expected = expected_cost(case, tool.prices(case))
         except KeyError as missing:
