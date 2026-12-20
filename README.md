@@ -98,6 +98,18 @@ Each tool is scored against its own unit prices (see [how a case is scored](#how
 | `gemini-cached` | $0.0060 | pass | pass | pass | pass | missing: model |
 | `gemini-long-context` | $1.0180 | pass | pass | pass | pass | missing: long price (shows $0.5120) |
 
+### JavaScript SDKs
+
+The tools above were tested through their Python SDKs. Their JavaScript SDKs are separate code, so [`js/`](js/) runs the same cases through them, in TypeScript. Langfuse is the first, run on 2026-12-20.
+
+| Tool | SDKs | Server | Matches the bill | Wrong cost |
+| --- | --- | --- | --- | --- |
+| Langfuse | `@langfuse/openai` and `@langfuse/otel` 6.2.0, OpenInference's Anthropic instrumentation 1.0.9 | 4.101.0 | **8 / 9** | 1 |
+
+- The wrong one is `anthropic-cache-write-1h` again, 34.3% low, for the same reason as in Python.
+- Claude calls are recorded once. The Anthropic JavaScript SDK also traces its own calls by default, but this instrumentation replaces that record instead of adding a second one, so the problem in [section 2](#2-claude-calls-recorded-twice-langfuses-anthropic-guide-python) doesn't happen.
+- The 5 Gemini cases aren't covered: Langfuse's docs have no JavaScript guide for the Google GenAI SDK.
+
 Raw results, with every expected and reported cost, are in [`results/`](results/).
 
 ---
@@ -119,7 +131,7 @@ flowchart LR
 
 In Langfuse the gap is in the instrumentor its guide recommends, not in the server: Langfuse has a 1-hour price, and gets this case right when the split reaches it (see the next section).
 
-### 2. Claude calls recorded twice (Langfuse's Anthropic guide)
+### 2. Claude calls recorded twice (Langfuse's Anthropic guide, Python)
 
 Since 1.14.0 (October 2026) the Anthropic Python SDK traces its own calls, on by default. [Langfuse's guide](https://langfuse.com/integrations/model-providers/anthropic) adds `opentelemetry-instrumentation-anthropic` on top, so every call is stored as two generations, each with its own cost. All 5 Anthropic cases were recorded twice:
 
@@ -332,6 +344,16 @@ python -m llm_cost_check.run litellm genai-prices
 python -m llm_cost_check.run langfuse
 ```
 
+For the JavaScript SDKs, with Node.js 22 or newer:
+
+```sh
+cd js && npm ci
+npm test                 # no Docker needed
+npm run check langfuse   # needs Docker
+```
+
+The [Langfuse workflow](.github/workflows/langfuse.yml) does the same on GitHub Actions, for machines without the memory to spare.
+
 The run prints the table and writes `results/<tool>-<version>.json`. It exits non-zero when any case doesn't match. Phoenix takes a few minutes to start the first time, while it sets up its database. Langfuse starts six containers on localhost, needs about 4 GB of free memory, and removes them and their data when it finishes.
 
 ---
@@ -377,6 +399,8 @@ sequenceDiagram
 
 Then register it in `make_tools()` in [`run.py`](llm_cost_check/run.py).
 
+For a JavaScript SDK, implement the `Tool` interface in [`js/src/tool.ts`](js/src/tool.ts) and add it to `TOOLS` in [`js/src/run.ts`](js/src/run.ts).
+
 ---
 
 ## Project layout
@@ -386,6 +410,7 @@ llm_cost_check/
   cases.py                the 14 cases: usage blocks, bills, sources
   mock_provider.py        local server speaking OpenAI, Anthropic and Gemini formats
   calls.py                one call per case with the official SDKs (used for Phoenix)
+  export_cases.py         writes cases.json for the TypeScript runner
   run.py                  runs the tools, scores, prints, saves results
   tools/
     phoenix.py            starts Phoenix, sends OTLP traces, reads costs over GraphQL
@@ -395,6 +420,13 @@ llm_cost_check/
     langfuse_worker.py    makes the calls, with the integrations Langfuse documents
     litellm_tool.py       litellm.completion() → response_cost
     genai_prices_tool.py  extract_usage() + calc_price()
+js/                       the TypeScript runner for JavaScript SDKs
+  src/cases.ts            reads cases.json, works out the bill
+  src/mock-provider.ts    the same local server, in TypeScript
+  src/score.ts            compares a tool's cost with the bill
+  src/run.ts              runs the tools, prints, saves results
+  src/tools/langfuse.ts   Langfuse's JavaScript SDKs
+cases.json                the cases, exported from cases.py
 docker/langfuse.yml       the Langfuse server, pinned, localhost only
 pricing/                  pinned copy of OpenLIT's price file
 results/                  one JSON file per tool and version
