@@ -131,7 +131,7 @@ Since 1.14.0 (October 2026) the Anthropic Python SDK traces its own calls, on by
 | `anthropic-cache-write-1h` | $0.0394 | $0.0259 | $0.0394 | $0.0653 |
 | `anthropic-long-context-cached` | $0.0305 | $0.0305 | $0.0305 | $0.0610 |
 
-The SDK's own record matches the bill in all five, including the 1-hour cache write. On a current SDK, leaving the instrumentor out should fix both problems. To keep the instrumentor instead, create the client with `open_telemetry=False`.
+The SDK's own record matches the bill in all five, including the 1-hour cache write. Each tracer was also run on its own. Without the instrumentor, every call is stored once and all five costs match, though the SDK's record has no message content by default. With the instrumentor and `open_telemetry=False` on the client, every call is stored once, but the 1-hour cache write is still 34% low.
 
 The results table scores the instrumentor's record, because that is the documented setup. The duplicates are saved as `other_records` in the results file. Seen with anthropic 2.23.0, langfuse 5.3.0 and opentelemetry-instrumentation-anthropic 0.64.1.
 
@@ -167,6 +167,7 @@ OpenLIT's price format has one price per token type. Prompts past a model's long
 | --- | --- | --- |
 | 1-hour cache writes priced at the 5-minute rate | OpenInference (Phoenix) | [Arize-ai/openinference#4462](https://github.com/Arize-ai/openinference/issues/4462), open |
 | 1-hour cache writes priced at the 5-minute rate | OpenLIT | [openlit/openlit#2222](https://github.com/openlit/openlit/issues/2222), open |
+| Claude calls recorded twice | Langfuse | already reported in [langfuse/langfuse#18978](https://github.com/langfuse/langfuse/issues/18978), open |
 | No long-context prices | OpenLIT | [openlit/openlit#2223](https://github.com/openlit/openlit/issues/2223), open |
 | Sonnet 5.5 cache-read price | OpenLIT | [openlit/openlit#2114](https://github.com/openlit/openlit/issues/2114), fix in [#2115](https://github.com/openlit/openlit/pull/2115) |
 | Gemini thinking tokens left out of cost | OpenLIT | fixed in [#1694](https://github.com/openlit/openlit/pull/1694), not released |
