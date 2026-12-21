@@ -100,13 +100,23 @@ Each tool is scored against its own unit prices (see [how a case is scored](#how
 
 ### JavaScript SDKs
 
-The tools above were tested through their Python SDKs. Their JavaScript SDKs are separate code, so [`js/`](js/) runs the same cases through them, in TypeScript. Langfuse is the first, run on 2026-12-20.
+The tools above were tested through their Python SDKs. Their JavaScript SDKs are separate code, so [`js/`](js/) runs the same cases through them, in TypeScript. Langfuse is the first, run on 2026-12-21.
+
+Each case is also called in every way an app can make the call, because the token counts arrive differently in each:
+
+- **Streaming:** OpenAI sends the counts in a last chunk, and only if the app sets `include_usage`. Anthropic splits them: the input counts and the 5-minute / 1-hour cache split come in the first event, the final output count near the end.
+- **OpenAI's Responses API**, plain and streamed: the counts have other names, such as `input_tokens` for `prompt_tokens`.
 
 | Tool | SDKs | Server | Matches the bill | Wrong cost |
 | --- | --- | --- | --- | --- |
-| Langfuse | `@langfuse/openai` and `@langfuse/otel` 6.2.0, OpenInference's Anthropic instrumentation 1.0.9 | 4.101.0 | **8 / 9** | 1 |
+| Langfuse | `@langfuse/openai` and `@langfuse/otel` 6.2.0, OpenInference's Anthropic instrumentation 1.0.9 | 4.101.0 | **24 / 26** | 2 |
 
-- The wrong one is `anthropic-cache-write-1h` again, 34.3% low, for the same reason as in Python.
+| Langfuse JS | Plain | Streamed | Responses API | Responses API, streamed |
+| --- | :---: | :---: | :---: | :---: |
+| OpenAI, 4 cases | 4 / 4 | 4 / 4 | 4 / 4 | 4 / 4 |
+| Anthropic, 5 cases | 4 / 5 | 4 / 5 | | |
+
+- Both wrong ones are `anthropic-cache-write-1h`, 34.3% low, for the same reason as in Python. Streaming and the Responses API add no errors of their own.
 - Claude calls are recorded once. The Anthropic JavaScript SDK also traces its own calls by default, but this instrumentation replaces that record instead of adding a second one, so the problem in [section 2](#2-claude-calls-recorded-twice-langfuses-anthropic-guide-python) doesn't happen.
 - The 5 Gemini cases aren't covered: Langfuse's docs have no JavaScript guide for the Google GenAI SDK.
 
@@ -422,7 +432,9 @@ llm_cost_check/
     genai_prices_tool.py  extract_usage() + calc_price()
 js/                       the TypeScript runner for JavaScript SDKs
   src/cases.ts            reads cases.json, works out the bill
-  src/mock-provider.ts    the same local server, in TypeScript
+  src/modes.ts            the ways to make each call: plain, streamed, Responses API
+  src/call.ts             makes the calls with the official SDKs
+  src/mock-provider.ts    the same local server, in TypeScript, with streaming
   src/score.ts            compares a tool's cost with the bill
   src/run.ts              runs the tools, prints, saves results
   src/tools/langfuse.ts   Langfuse's JavaScript SDKs
@@ -437,7 +449,7 @@ tests/                    self-checks on the cases and on reading Langfuse's pri
 
 ## Limits
 
-- Non-streaming chat calls only, for now. Streaming responses and the OpenAI Responses API are next.
+- Streaming and the OpenAI Responses API are tested for the JavaScript SDKs only. The Python runner makes plain chat calls.
 - Gateway-reported cost (for example `usage.cost` from routers) isn't covered yet.
 - tokencost was considered and left out: its built-in prices cover none of these models, and it fills them from LiteLLM's list, so it would re-test LiteLLM.
 - traceroot, Helicone and SigNoz run as servers and need Docker; their adapters are next.
