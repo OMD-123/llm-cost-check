@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { CASES } from "./cases.ts";
 import { startMockProvider } from "./mock-provider.ts";
+import { runsOf } from "./modes.ts";
 import { type Row, score } from "./score.ts";
 import type { Tool } from "./tool.ts";
 import { Langfuse } from "./tools/langfuse.ts";
@@ -43,9 +44,10 @@ let allPass = true;
 try {
   for (const tool of tools) {
     console.log(`Running ${tool.name} ${tool.version} ...`);
-    const covered = CASES.filter((c) => tool.covers(c));
+    const runs = runsOf(CASES);
+    const covered = runs.filter((run) => tool.covers(run.case));
     const costs = await tool.costs(covered, mock.url);
-    const rows = CASES.map((c) => score(c, tool, costs.get(c.id) ?? null));
+    const rows = runs.map((run) => score(run, tool, costs.get(run.id) ?? null));
 
     const slug = tool.name.toLowerCase().replaceAll(" ", "-");
     const date = new Date().toISOString().slice(0, 10);
@@ -57,10 +59,10 @@ try {
     console.log();
     for (const row of rows) {
       const copies = row.other_records?.length ? `  (recorded ${row.other_records.length + 1} times)` : "";
-      console.log(`${row.case.padEnd(32)}${cell(row).padStart(22)}${copies}`);
+      console.log(`${`${row.case}/${row.mode}`.padEnd(44)}${cell(row).padStart(22)}${copies}`);
     }
     const passed = rows.filter((r) => r.pass).length;
-    console.log(`${"matches the bill".padEnd(32)}${`${passed}/${covered.length}`.padStart(22)}`);
+    console.log(`${"matches the bill".padEnd(44)}${`${passed}/${covered.length}`.padStart(22)}`);
     if (passed < covered.length) allPass = false;
   }
 } finally {

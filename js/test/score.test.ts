@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { type Case, CASES, expectedCost, MissingPrice, type Prices } from "../src/cases.ts";
+import { CASES, expectedCost, MissingPrice, type Prices } from "../src/cases.ts";
+import { callAnthropic, callOpenAI } from "../src/call.ts";
 import { startMockProvider } from "../src/mock-provider.ts";
+import { type Run, runsOf, toResponsesUsage } from "../src/modes.ts";
 import { score } from "../src/score.ts";
 import { unitPrices } from "../src/tools/langfuse.ts";
 
 const oneHourWrite = CASES.find((c) => c.id === "anthropic-cache-write-1h")!;
+const oneHourRun: Run = { id: "x", case: oneHourWrite, mode: "chat" };
 const PRICES: Prices = { input: 2e-6, output: 1e-5 };
 const tool = (prices: Prices, covers = true) => ({
   covers: () => covers,
@@ -29,14 +32,14 @@ test("an unknown price is an error, not a guess", () => {
 });
 
 test("scores a right cost, a wrong cost, no cost, a missing price and an uncovered case", () => {
-  assert.equal(score(oneHourWrite, tool(PRICES), 0.0394).status, "pass");
-  const wrong = score(oneHourWrite, tool(PRICES), 0.0259);
+  assert.equal(score(oneHourRun, tool(PRICES), 0.0394).status, "pass");
+  const wrong = score(oneHourRun, tool(PRICES), 0.0259);
   assert.equal(wrong.status, "fail");
   assert.equal(wrong.difference_pct, -34.26);
-  assert.equal(score(oneHourWrite, tool(PRICES), null).status, "fail");
-  const gap = score(oneHourWrite, tool({ input: 2e-6 }), 0.0394);
+  assert.equal(score(oneHourRun, tool(PRICES), null).status, "fail");
+  const gap = score(oneHourRun, tool({ input: 2e-6 }), 0.0394);
   assert.deepEqual([gap.status, gap.missing_price, gap.pass], ["gap", "output", false]);
-  assert.equal(score(oneHourWrite, tool(PRICES, false), null).status, "not_covered");
+  assert.equal(score(oneHourRun, tool(PRICES, false), null).status, "not_covered");
 });
 
 test("Langfuse's long-prompt tier is read, and other service levels are ignored", () => {
@@ -57,22 +60,40 @@ test("two names for one price must agree", () => {
   assert.throws(() => unitPrices([{ isDefault: true, prices }]), /different cache_read prices/);
 });
 
-test("the official SDKs read each case's usage from the mock provider unchanged", async () => {
+test("OpenAI is called four ways, Anthropic two, and run ids are unique", () => {
+  const runs = runsOf(CASES);
+  const count = (p: string) => runs.filter((run) => run.case.provider === p).length;
+  assert.deepEqual([count("openai"), count("anthropic"), count("gemini")], [16, 10, 5]);
+  assert.equal(new Set(runs.map((run) => run.id)).size, runs.length);
+});
+
+test("in every mode, the official SDKs hand the app that case's full usage", async () => {
   const mock = await startMockProvider();
-  const messages = [{ role: "user" as const, content: "hi" }];
-  const usageOf = async (c: Case): Promise<unknown> => {
-    const base = `${mock.url}/case/${c.id}`;
-    if (c.provider === "openai") {
-      const client = new OpenAI({ apiKey: "test", baseURL: `${base}/v1`, maxRetries: 0 });
-      return (await client.chat.completions.create({ model: c.model, messages })).usage;
-    }
-    const client = new Anthropic({ apiKey: "test", baseURL: base, maxRetries: 0 });
-    return (await client.messages.create({ model: c.model, max_tokens: 64, messages })).usage;
-  };
   try {
-    for (const c of CASES.filter((c) => c.provider !== "gemini")) {
-      assert.deepEqual(await usageOf(c), c.usage, c.id);
+    for (const run of runsOf(CASES).filter((run) => run.case.provider !== "gemini")) {
+      const base = `${mock.url}/case/${run.case.id}`;
+      const options = { apiKey: "test", maxRetries: 0 };
+      if (run.case.provider === "anthropic") {
+        const client = new Anthropic({ ...options, baseURL: base });
+        assert.deepEqual(await callAnthropic(client, run), run.case.usage, run.id);
+      } else {
+        const isChat = run.mode.startsWith("chat");
+        const expected = isChat ? run.case.usage : toResponsesUsage(run.case.usage);
+        const client = new OpenAI({ ...options, baseURL: `${base}/v1` });
+        assert.deepEqual(await callOpenAI(client, run), expected, run.id);
+      }
     }
+  } finally {
+    mock.close();
+  }
+});
+
+test("a chat stream has no usage unless the app asks for it, as with OpenAI", async () => {
+  const mock = await startMockProvider();
+  try {
+    const client = new OpenAI({ apiKey: "test", baseURL: `${mock.url}/case/openai-basic/v1` });
+    const stream = await client.chat.completions.create({ model: "m", messages: [], stream: true });
+    for await (const chunk of stream) assert.equal(chunk.usage, undefined);
   } finally {
     mock.close();
   }

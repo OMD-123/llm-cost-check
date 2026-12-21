@@ -1,4 +1,5 @@
 import type { Case, Prices } from "./cases.ts";
+import type { Run } from "./modes.ts";
 
 /** Another record the tool stored for the same call, with its own cost. */
 export interface OtherRecord {
@@ -12,9 +13,9 @@ export interface Tool {
   readonly version: string;
   /** False for cases the tool has no documented JavaScript integration for. */
   covers(c: Case): boolean;
-  /** Sends each case through the tool, pointed at `mockUrl`, and returns the cost it reports. */
-  costs(cases: Case[], mockUrl: string): Promise<Map<string, number | null>>;
+  /** Makes each call through the tool, pointed at `mockUrl`. Returns run id -> the cost it reports. */
+  costs(runs: Run[], mockUrl: string): Promise<Map<string, number | null>>;
   /** The tool's own unit prices. Throws MissingPrice if it doesn't know the model. */
   prices(c: Case): Prices;
-  otherRecords(c: Case): OtherRecord[];
+  otherRecords(run: Run): OtherRecord[];
 }

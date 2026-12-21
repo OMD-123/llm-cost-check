@@ -17,7 +17,9 @@ import { isDefaultExportSpan, LangfuseSpanProcessor } from "@langfuse/otel";
 import { startActiveObservation } from "@langfuse/tracing";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import OpenAI from "openai";
+import { callAnthropic, callOpenAI } from "../call.ts";
 import { type Case, MissingPrice, type Prices } from "../cases.ts";
+import type { Run } from "../modes.ts";
 import type { OtherRecord, Tool } from "../tool.ts";
 
 const run = promisify(execFile);
@@ -119,11 +121,11 @@ export class Langfuse implements Tool {
     return unitPrices(model.pricingTiers);
   }
 
-  otherRecords(c: Case): OtherRecord[] {
-    return this.#others.get(c.id) ?? [];
+  otherRecords(run: Run): OtherRecord[] {
+    return this.#others.get(run.id) ?? [];
   }
 
-  async costs(cases: Case[], mockUrl: string): Promise<Map<string, number | null>> {
+  async costs(runs: Run[], mockUrl: string): Promise<Map<string, number | null>> {
     try {
       await compose("up", "-d");
       const ready = await until(600, async () => {
@@ -131,8 +133,8 @@ export class Langfuse implements Tool {
         return res?.ok ?? false;
       });
       if (!ready) throw new Error("Langfuse did not start within 10 minutes");
-      await this.#waitForModels(cases);
-      return await this.#readCosts(cases, await this.#send(cases, mockUrl));
+      await this.#waitForModels(runs.map((run) => run.case));
+      return await this.#readCosts(runs, await this.#send(runs, mockUrl));
     } finally {
       await compose("down", "--volumes");
     }
@@ -169,8 +171,8 @@ export class Langfuse implements Tool {
     }
   }
 
-  /** Makes each call inside its own trace. Returns case id -> trace id. */
-  async #send(cases: Case[], mockUrl: string): Promise<Map<string, string>> {
+  /** Makes each call inside its own trace. Returns run id -> trace id. */
+  async #send(runs: Run[], mockUrl: string): Promise<Map<string, string>> {
     // Set up as in https://langfuse.com/integrations/model-providers/anthropic-js
     const instrumentation = new AnthropicInstrumentation();
     instrumentation.manuallyInstrument(Anthropic);
@@ -191,19 +193,15 @@ export class Langfuse implements Tool {
 
     const traces = new Map<string, string>();
     try {
-      for (const c of cases) {
-        const base = `${mockUrl}/case/${c.id}`;
-        await startActiveObservation(c.id, async (span) => {
-          traces.set(c.id, span.traceId);
-          const messages = [{ role: "user" as const, content: "hi" }];
-          if (c.provider === "openai") {
-            const client = observeOpenAI(
-              new OpenAI({ apiKey: "test", baseURL: `${base}/v1`, maxRetries: 0 }),
-            );
-            await client.chat.completions.create({ model: c.model, messages });
+      for (const run of runs) {
+        const base = `${mockUrl}/case/${run.case.id}`;
+        await startActiveObservation(run.id, async (span) => {
+          traces.set(run.id, span.traceId);
+          if (run.case.provider === "openai") {
+            const client = new OpenAI({ apiKey: "test", baseURL: `${base}/v1`, maxRetries: 0 });
+            await callOpenAI(observeOpenAI(client), run);
           } else {
-            const client = new Anthropic({ apiKey: "test", baseURL: base, maxRetries: 0 });
-            await client.messages.create({ model: c.model, max_tokens: 64, messages });
+            await callAnthropic(new Anthropic({ apiKey: "test", baseURL: base, maxRetries: 0 }), run);
           }
         });
       }
@@ -213,26 +211,26 @@ export class Langfuse implements Tool {
     return traces;
   }
 
-  async #readCosts(cases: Case[], traces: Map<string, string>): Promise<Map<string, number | null>> {
-    const read = (c: Case) => this.#generations(traces.get(c.id)!);
+  async #readCosts(runs: Run[], traces: Map<string, string>): Promise<Map<string, number | null>> {
+    const read = (run: Run) => this.#generations(traces.get(run.id)!);
     await until(90, async () => {
-      const all = await Promise.all(cases.map(read));
+      const all = await Promise.all(runs.map(read));
       return all.every((found) => found.length > 0 && found.every((g) => g.totalCost !== null));
     });
     await sleep(5000); // let a late second record arrive
 
     const costs = new Map<string, number | null>();
-    for (const c of cases) {
-      const found = await read(c);
-      if (process.env.LLM_COST_CHECK_DEBUG) console.log(c.id, JSON.stringify(found));
-      const wanted = RECORDED_BY[c.provider];
+    for (const run of runs) {
+      const found = await read(run);
+      if (process.env.LLM_COST_CHECK_DEBUG) console.log(run.id, JSON.stringify(found));
+      const wanted = RECORDED_BY[run.case.provider];
       const [ours, ...extra] = found.filter((g) => wanted === undefined || g.name === wanted);
       if (!ours || extra.length > 0) {
-        throw new Error(`expected one generation for ${c.id}, got ${found.map((g) => g.name)}`);
+        throw new Error(`expected one generation for ${run.id}, got ${found.map((g) => g.name)}`);
       }
-      costs.set(c.id, ours.totalCost);
+      costs.set(run.id, ours.totalCost);
       this.#others.set(
-        c.id,
+        run.id,
         found.filter((g) => g !== ours).map((g) => ({ name: g.name, tool_usd: g.totalCost })),
       );
     }

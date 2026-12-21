@@ -1,11 +1,13 @@
-import { type Case, expectedCost, MissingPrice } from "./cases.ts";
+import { expectedCost, MissingPrice } from "./cases.ts";
+import type { Mode, Run } from "./modes.ts";
 import type { OtherRecord, Tool } from "./tool.ts";
 
 const TOLERANCE = 1e-9; // dollars; anything above is a real difference, not float noise
 
-/** One line of a results file, with the same fields as the Python runner's. */
+/** One line of a results file: the Python runner's fields, and the mode. */
 export interface Row {
   case: string;
+  mode: Mode;
   provider: string;
   model: string;
   title: string;
@@ -21,9 +23,11 @@ export interface Row {
 
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
-export function score(c: Case, tool: Pick<Tool, "covers" | "prices" | "otherRecords">, got: number | null): Row {
+export function score(run: Run, tool: Pick<Tool, "covers" | "prices" | "otherRecords">, got: number | null): Row {
+  const c = run.case;
   const row: Row = {
     case: c.id,
+    mode: run.mode,
     provider: c.provider,
     model: c.model,
     title: c.title,
@@ -35,7 +39,7 @@ export function score(c: Case, tool: Pick<Tool, "covers" | "prices" | "otherReco
     pass: false,
   };
   if (!tool.covers(c)) return row;
-  const others = tool.otherRecords(c);
+  const others = tool.otherRecords(run);
   if (others.length > 0) row.other_records = others;
 
   let expected: number;
